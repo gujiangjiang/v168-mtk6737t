@@ -90,14 +90,14 @@ fastboot flash recovery prebuilt/TWRP-3.6.1_q5c62q_njx_20261018.img
 recovery 分区（16MB，system 不动）。详见 [docs/dev-testing.md](docs/dev-testing.md)。
 
 ```sh
-# 本地构建 initramfs + 可启动镜像（无需交叉工具链）
+# 默认仅构建 QEMU initramfs。真机镜像请用 Actions → Build Linux Phase 1 → linux-phase1。
+# 若需本地打包真机镜像，先将产物中的 tools/linux/bin/fbconsole 放到仓库同名路径。
 sh tools/linux/build_phase1_initramfs.sh
 # L1 本机 QEMU（macOS 先 brew install qemu）
 sh tools/qemu/run_phase1.sh
 # L2 真机零写入（手机进 TWRP 后；fbconsole 来自 Actions「Build Linux Phase 1」产物）
-sh tools/dev/push_test.sh run ./fbconsole --demo
-# L3 真机全流程（刷 recovery 分区, 可随时刷回）
-fastboot flash recovery out/linux-phase1.img && fastboot oem reboot-recovery
+sh tools/dev/push_test.sh run tools/linux/bin/fbconsole --info
+# L3 会覆盖现有 recovery，备份并确认恢复方式后再参考开发指南。
 ```
 
 **④ 后续移植（Debian / 新 Android 等）**

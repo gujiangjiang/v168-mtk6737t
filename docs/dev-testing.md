@@ -26,7 +26,16 @@ sh tools/qemu/run_phase1.sh --rebuild  # 改完代码重建再跑
 
 - 通用 ARM 内核只当"司机"，不代表真机驱动；
 - `-device ramfb` 提供 `/dev/fb0`、`virtio-tablet` 提供触摸事件，足以调通程序逻辑；
-- 同样的 initramfs 稍后刷到真机做最终验证。
+- QEMU 用的 `.cpio.gz` 不能直接刷入 recovery。真机测试需要带内核和 fbconsole 的 `out/linux-phase1.img`。
+
+### Phase 1 与同机型 Linux 移植的区别
+
+对照 [v168-ci 快照](https://github.com/kesry-mobile/v168-ci/tree/99908d8e6c17a5d7155bb2487c0149a201c15a82)：两库原厂 zImage（含 DTB）的 SHA-256 均为 `661f69a3ce46d2599ee08a7f0ba5a0bc614cf41bf0ca9a82c59de16063d96130`。
+本库直接在 `0x40008000` 启动原厂 3.18.19 ARM32 内核和 BusyBox。对方的 [构建流程](https://github.com/kesry-mobile/v168-ci/blob/99908d8e6c17a5d7155bb2487c0149a201c15a82/.github/workflows/build.yml) 在 `0x40200000` 启动 zimage64，再切到 ARM64 主线内核和配套设备树。两者都保留原厂 LK。不能只改加载地址或换上 arm64 用户态。
+
+本库的 [`/init`](../tools/linux/overlay/init) 先挂载 proc/sysfs，再初始化 `/dev`。若 devtmpfs 不可用，使用 tmpfs、mdev 和 sysfs 设备号创建设备节点。此前缺少 fb0 会导致演示程序退出；现在 PID 1 保持运行，演示程序在收到触摸事件前就绘制首帧。左上角连点两次会结束演示并清屏。上述逻辑只涉及 Linux Phase 1；TWRP 和 OrangeFox 使用各自的 init。
+
+从 GitHub Actions 的 **Build Linux Phase 1** 下载 `linux-phase1`，解压后在产物的 `out/` 下运行 `shasum -a 256 -c SHA256SUMS`。本地重打时，把产物中的 `tools/linux/bin/fbconsole` 复制到仓库同名位置，运行 `sh tools/linux/build_phase1_initramfs.sh`。缺少该程序时只生成 QEMU 包并移除旧真机镜像，避免误用。
 
 ### L2 · 真机零写入（把已刷的 TWRP 当测试容器）
 
@@ -34,7 +43,8 @@ TWRP 的 adb shell 是 root，能直接在真机上跑 ARM32 程序、读触摸�
 
 ```sh
 # 手机进 TWRP 后:
-sh tools/dev/push_test.sh run  ./fbconsole               # 跑推送的程序
+sh tools/dev/push_test.sh run tools/linux/bin/fbconsole --info  # 枚举显示与输入设备
+sh tools/dev/push_test.sh run tools/linux/bin/fbconsole --demo  # 测试首帧和触摸
 sh tools/dev/push_test.sh getevent                       # 真实触摸事件流
 sh tools/dev/push_test.sh fbinfo                         # 帧缓冲节点探测
 sh tools/dev/push_test.sh shell                          # 交互 shell
@@ -48,7 +58,7 @@ sh tools/dev/push_test.sh shell                          # 交互 shell
 
 ### L3 · 真机全流程（仅里程碑刷一次）
 
-只有 initramfs 引导逻辑变化才需要刷 recovery（16MB、零风险、随时可刷回原厂或 TWRP）：
+以下操作会覆盖当前 recovery，若镜像不能启动，可能失去原有恢复环境。请先备份、确认能进入 fastboot 并有可用的恢复镜像，再决定是否执行：
 
 ```sh
 fastboot flash recovery out/linux-phase1.img
