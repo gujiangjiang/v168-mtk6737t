@@ -32,6 +32,8 @@ sha256_of() {
 }
 
 mkdir -p "$CACHE" "$OUT"
+IMG="$OUT/linux-phase1.img"
+rm -f "$IMG" "$OUT/SHA256SUMS"
 BB="$CACHE/busybox-armv7l"
 
 if [ ! -f "$BB" ]; then
@@ -78,8 +80,24 @@ RAMDISK="$OUT/phase1-initramfs.cpio.gz"
 python3 "$REPO/tools/repack_ramdisk.py" "$STAGE" "$RAMDISK"
 
 # ---------- 真机镜像 (原机内核 + initramfs) ----------
+if [ ! -x "$STAGE/bin/fbconsole" ]; then
+    echo '>>> 仅生成 QEMU initramfs；真机需要 Actions 产物 fbconsole 放入 tools/linux/bin/'
+    exit 0
+fi
+python3 - "$STAGE/bin/fbconsole" <<'PY'
+import struct, sys
+with open(sys.argv[1], 'rb') as f:
+    hdr = f.read(52)
+    if len(hdr) != 52 or hdr[:6] != b'\x7fELF\x01\x01' or hdr[18:20] != b'\x28\x00':
+        sys.exit('fbconsole 必须是小端 ARM32 ELF')
+    offset, = struct.unpack_from('<I', hdr, 28)
+    size, count = struct.unpack_from('<HH', hdr, 42)
+    f.seek(offset)
+    types = [struct.unpack_from('<I', f.read(size))[0] for _ in range(count)]
+    if 1 not in types or 3 in types:
+        sys.exit('fbconsole 必须静态链接，initramfs 不含动态加载器')
+PY
 if [ -f "$KERNEL" ]; then
-    IMG="$OUT/linux-phase1.img"
     python3 "$REPO/tools/mkbootimg_mtk.py" \
         --kernel "$KERNEL" \
         --ramdisk "$RAMDISK" \
@@ -93,8 +111,12 @@ if [ -f "$KERNEL" ]; then
         exit 1
     fi
     python3 "$REPO/tools/unpack_bootimg.py" --info "$IMG"
+    (cd "$OUT" && for file in phase1-initramfs.cpio.gz linux-phase1.img; do
+        echo "$(sha256_of "$file")  $file"
+    done) > "$OUT/SHA256SUMS"
 else
-    echo ">>> 未找到原机内核 $KERNEL, 跳过真机镜像"
+    echo ">>> 未找到原机内核 $KERNEL"
+    exit 1
 fi
 
 echo ">>> 完成:"

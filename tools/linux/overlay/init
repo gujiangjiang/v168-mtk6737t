@@ -7,15 +7,22 @@
 PATH=/bin:/sbin
 export PATH
 
-/bin/busybox --install -s /bin 2>/dev/null
-
-mount -t proc proc /proc 2>/dev/null
-mount -t sysfs sysfs /sys 2>/dev/null
-mount -t devtmpfs devtmpfs /dev 2>/dev/null || {
-    mount -t tmpfs tmpfs /dev
-    mknod /dev/console c 5 1 2>/dev/null
-    mknod /dev/null c 1 3 2>/dev/null
+# 此时 /dev 为空；先挂 proc，BusyBox --install 才能解析 /proc/self/exe。
+busybox mount -t proc proc /proc
+busybox mount -t sysfs sysfs /sys
+busybox mount -t devtmpfs devtmpfs /dev || {
+    busybox mount -t tmpfs tmpfs /dev
+    busybox mknod /dev/console c 5 1
+    busybox mknod /dev/null c 1 3
+    busybox mknod /dev/kmsg c 1 11
+    busybox ln -s busybox /bin/mdev
+    if [ -w /proc/sys/kernel/hotplug ]; then echo /bin/mdev > /proc/sys/kernel/hotplug; fi
+    busybox mdev -s
 }
+busybox --install -s /bin 2>/dev/null
+if [ -c /dev/kmsg ]; then
+    exec </dev/null >/dev/kmsg 2>&1
+fi
 
 echo "==============================================="
 echo " v168-mtk6737t Linux Phase 1"
@@ -31,16 +38,36 @@ if [ -c /dev/ttyAMA0 ]; then
         echo ">>> 检测到 framebuffer, 后台绘制信息屏"
         /bin/fbconsole --text "v168-mtk6737t  Linux Phase 1" "fbconsole 已激活 (QEMU)" "串口 shell 已就绪; 试试 fbconsole --info" &
     fi
-    exec sh -l </dev/ttyAMA0 >/dev/ttyAMA0 2>&1
+    while :; do
+        /bin/sh -l </dev/ttyAMA0 >/dev/ttyAMA0 2>&1
+        busybox sleep 1
+    done
 fi
 
-# --- 真机: 亮屏 + 触摸演示 ---
-if [ -x /bin/fbconsole ]; then
-    echo ">>> 真机模式: 启动 fbconsole (触摸画十字线, 连点右下角退出)"
-    exec /bin/fbconsole --demo
-fi
+# Android 内核可能没有 devtmpfs；按 sysfs 中的实际设备号补齐节点。
+make_node() {
+    [ -c "$2" ] && return
+    [ -r "$1/dev" ] || return
+    IFS=: read -r major minor < "$1/dev" || return
+    busybox mknod "$2" c "$major" "$minor"
+}
 
-echo ">>> 未找到控制台/fbconsole, 空转中 (可重新构建含 tools/linux/bin/fbconsole 的版本)"
+busybox mkdir -p /dev/input
+while [ -x /bin/fbconsole ]; do
+    make_node /sys/class/graphics/fb0 /dev/fb0
+    for dev in /sys/class/input/event*; do
+        make_node "$dev" "/dev/input/${dev##*/}"
+    done
+    if [ -c /dev/fb0 ] || [ -c /dev/graphics/fb0 ]; then
+        light=/sys/class/leds/lcd-backlight/brightness
+        if [ -w "$light" ]; then echo 100 > "$light"; fi
+        # 保留 shell 作为 PID 1，演示程序退出不能让内核 panic。
+        /bin/fbconsole --demo && break
+    fi
+    busybox sleep 2
+done
+
+echo 'Phase 1: demo stopped'
 while true; do
-    sleep 3600
+    busybox sleep 3600
 done

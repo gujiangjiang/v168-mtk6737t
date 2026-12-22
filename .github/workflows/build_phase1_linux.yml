@@ -39,6 +39,11 @@ jobs:
       - name: Build initramfs + device image
         run: |
           sh tools/linux/build_phase1_initramfs.sh
+          cd out
+          sha256sum -c SHA256SUMS
+          gzip -dc phase1-initramfs.cpio.gz | cpio -it --quiet > entries.txt
+          test "$(wc -l < entries.txt)" -eq "$(find ../tools/linux/.stage/root | wc -l)"
+          grep -Ex '(\./)?bin/fbconsole' entries.txt
 
       - name: Summary (always)
         if: always()
@@ -46,7 +51,7 @@ jobs:
           {
             echo "# Linux Phase 1 构建结果 (q5c62q_njx / MT6737T)"
             echo
-            if [ -f out/phase1-initramfs.cpio.gz ] && [ -f out/linux-phase1.img ]; then
+            if [ "${{ job.status }}" = success ] && [ -f out/linux-phase1.img ]; then
               echo "## ✅ 构建成功"
               echo
               echo "| 产物 | 大小 | SHA256 |"
@@ -82,5 +87,6 @@ jobs:
           path: |
             out/phase1-initramfs.cpio.gz
             out/linux-phase1.img
+            out/SHA256SUMS
             tools/linux/bin/fbconsole
           if-no-files-found: error

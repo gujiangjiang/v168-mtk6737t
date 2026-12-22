@@ -133,8 +133,15 @@ static void put_pixel(uint8_t *buf, int x, int y, uint32_t c)
 
 static void fb_flush(void)
 {
-    if (fb && fb_back)
+    if (fb && fb_back) {
         memcpy(fb, fb_back, fb_len);
+#ifdef __linux__
+        /* MTK fbdev uses pan_display to submit the first page to the panel. */
+        vi.xoffset = vi.yoffset = 0;
+        vi.activate = FB_ACTIVATE_NOW;
+        ioctl(fb_fd, FBIOPAN_DISPLAY, &vi);
+#endif
+    }
 }
 
 static void clear(uint32_t c)
@@ -245,7 +252,8 @@ static int input_open_touch(void)
         if (fd < 0)
             continue;
         ioctl(fd, EVIOCGNAME(sizeof name), name);
-        if (strstr(name, "touch") || strstr(name, "Touch") || strstr(name, "ts") ||
+        if (strstr(name, "mtk-tpd") || strstr(name, "gt9xx") ||
+            strstr(name, "touch") || strstr(name, "Touch") || strstr(name, "ts") ||
             strstr(name, "tablet") || strstr(name, "Tablet") || strstr(name, "Touchscreen")) {
             printf("touch: %s (%s)\n", path, name);
             closedir(d);
@@ -327,6 +335,7 @@ int main(int argc, char **argv)
         signal(SIGINT, on_sigint);
         signal(SIGTERM, on_sigint);
         tfd = input_open_touch();
+        draw_ui(x, y, down, taps);
 
         while (!g_quit) {
             struct input_event ev;
@@ -353,8 +362,8 @@ int main(int argc, char **argv)
                     }
                 }
             } else {
-                draw_ui(x, y, down, taps);
                 sleep(1);
+                tfd = input_open_touch();
             }
             usleep(5000);
         }
